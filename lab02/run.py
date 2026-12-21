@@ -1,20 +1,84 @@
-"""Лабораторная 2. Задание: assignments/02/README.md в репозитории курса.
-
-Запуск: python lab02/run.py, для CI python lab02/run.py --fast.
-"""
+"""Запуск: python lab02/run.py [--fast]."""
 import argparse
+import json
+import re
+from collections import Counter
 from pathlib import Path
+from urllib.request import urlopen
 
 HERE = Path(__file__).resolve().parent
 ARTIFACTS = HERE / "artifacts"
+URL = "https://raw.githubusercontent.com/nevmenandr/word2vec-russian-novels/master/books_before/WarAndPeace.txt"
+WORD = re.compile(r"[а-я]+(?:-[а-я]+)*")
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--fast", action="store_true", help="быстрый режим для CI")
-    args = ap.parse_args()
+def corpus():
+    path = HERE / "corpus.txt"
+    if not path.exists():
+        with urlopen(URL, timeout=90) as response:
+            path.write_bytes(response.read())
+    return path.read_text(encoding="utf-8-sig")
+
+
+def words(text):
+    return WORD.findall(text.lower().replace("ё", "е"))
+
+
+def save(name, data):
+    (ARTIFACTS / name).write_text(
+        json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def train_bpe(counts, steps):
+    # Пробел разделяет символы, границы нужны для точного совпадения пары.
+    vocab = {" ".join([*w, "</w>"]): n for w, n in counts.items() if n >= 20}
+    merges = []
+    for _ in range(steps):
+        pairs = Counter()
+        for word, freq in vocab.items():
+            parts = word.split()
+            for pair in zip(parts, parts[1:]):
+                pairs[pair] += freq
+        a, b = max(pairs, key=pairs.get)
+        merges.append((a, b))
+        pattern = re.compile(r"(?<!\S)" + re.escape(a + " " + b) + r"(?!\S)")
+        vocab = {pattern.sub(a + b, w): n for w, n in vocab.items()}
+    return merges
+
+
+def encode(word, ranks):
+    parts = [*word, "</w>"]
+    while True:
+        candidates = ((ranks[p], i) for i, p in enumerate(zip(parts, parts[1:])) if p in ranks)
+        best = min(candidates, default=None)
+        if best is None:
+            return parts
+        _, i = best
+        parts[i:i+2] = [parts[i] + parts[i+1]]
+
+
+def bpe_report(tokens, steps):
+    counts = Counter(tokens)
+    merges = train_bpe(counts, steps)
+    ranks = {p: i for i, p in enumerate(merges)}
+    total = sum(len(encode(w, ranks)) * n for w, n in counts.items())
+    chars = sum(map(len, tokens))
+    vocab = set("".join(counts)) | {"</w>"} | {a + b for a, b in merges}
+    save("bpe.json", dict(num_merges=len(merges), vocab_size=len(vocab), merges=merges,
+         stats=dict(chars=chars, words=len(tokens), tokens_bpe=total,
+                    tokens_per_word=total/len(tokens), compression_vs_chars=chars/total),
+         examples={w: encode(w, ranks) for w in ("наполеон", "сказала", "неудовольствие")}))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--fast", action="store_true")
+    fast = parser.parse_args().fast
     ARTIFACTS.mkdir(exist_ok=True)
-    raise NotImplementedError("работа не начата")
+    text = corpus()
+    tokens = words(text)
+    bpe_report(tokens, 200 if fast else 1500)
 
 
 if __name__ == "__main__":
