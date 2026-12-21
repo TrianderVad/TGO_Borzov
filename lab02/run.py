@@ -1,16 +1,16 @@
 """Запуск: python lab02/run.py [--fast]."""
 import argparse
-import torch
-import torch.nn.functional as F
-from transformers import AutoModel
-from functools import lru_cache
-
-from transformers import AutoTokenizer
+import csv
 import json
 import re
 from collections import Counter
+from functools import lru_cache
 from pathlib import Path
 from urllib.request import urlopen
+
+import torch
+import torch.nn.functional as F
+from transformers import AutoModel, AutoTokenizer
 
 HERE = Path(__file__).resolve().parent
 ARTIFACTS = HERE / "artifacts"
@@ -144,10 +144,10 @@ def paragraphs(text, limit):
     return selected
 
 
-def load_model(name, attention="sdpa"):
+def load_model(name):
     dtype = torch.bfloat16 if DEVICE == "cuda" and torch.cuda.is_bf16_supported() else torch.float32
-    return AutoModel.from_pretrained(name, torch_dtype=dtype,
-                                     attn_implementation=attention).to(DEVICE).eval()
+    return AutoModel.from_pretrained(name, dtype=dtype,
+                                     attn_implementation="sdpa").to(DEVICE).eval()
 
 
 @torch.inference_mode()
@@ -204,6 +204,66 @@ def search_report(passages, model):
     save("search.json", dict(k=5, n_paragraphs=len(passages), queries=results, recall_at_k=recall))
 
 
+SENTENCE = "Врач осмотрел пациента и сказал, что его анализы готовы."
+INSTRUCTION = "Отвечай только по-русски и в конце каждого ответа ставь слово КОНЕЦ."
+
+
+@torch.inference_mode()
+def attention_rows(model, ids, position):
+    inputs = torch.tensor([ids], device=DEVICE)
+    output = model(inputs, output_attentions=True, use_cache=False)
+    return torch.stack([layer[0, :, position, :] for layer in output.attentions]).float().cpu()
+
+
+def attention_map(model):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    encoded = tokenizer()(SENTENCE, return_offsets_mapping=True, add_special_tokens=False)
+    offsets = encoded.offset_mapping
+    labels = [SENTENCE[a:b] for a, b in offsets]
+
+    def positions(word):
+        start = SENTENCE.index(word)
+        return [i for i, (a, b) in enumerate(offsets) if a < start + len(word) and b > start]
+
+    pronoun = positions("его")
+    target = positions("пациента")
+    rows = attention_rows(model, encoded.input_ids, pronoun[-1])
+    shares = rows[:, :, target].sum(-1)
+    layer, head = divmod(shares.argmax().item(), shares.size(1))
+    weights = rows[layer, head].tolist()
+    save("attention_map.json", dict(sentence=SENTENCE, tokens=labels, pronoun_pos=pronoun,
+         antecedent_pos=target, best_layer=layer, best_head=head, weights=weights,
+         share_on_antecedent=shares[layer, head].item()))
+
+    fig, ax = plt.subplots(figsize=(11, 4), layout="constrained")
+    colors = ["#00786b" if i in target else "#8799b5" for i in range(len(labels))]
+    ax.bar(range(len(labels)), weights, color=colors)
+    ax.set_xticks(range(len(labels)), labels, rotation=40, ha="right")
+    ax.set_title(f"Внимание «его» к «пациента» — {shares[layer, head]:.1%}   ·   Слой {layer}, голова {head}")
+    ax.set_ylabel("Вес внимания")
+    fig.savefig(ARTIFACTS / "attention_map.png", dpi=160)
+    plt.close(fig)
+
+
+def dilution(model, text, lengths):
+    tok = tokenizer()
+    prefix = tok.encode(INSTRUCTION, add_special_tokens=False)
+    tail = tok.encode("\n" + text[:10000], add_special_tokens=False)
+    with (ARTIFACTS / "dilution.csv").open("w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file, lineterminator="\n")
+        writer.writerow(["context_len", "instruction_len", "share_on_instruction",
+                         "sink_share", "uniform_share"])
+        n = len(prefix) - 1
+        for length in lengths:
+            ids = (prefix + tail)[:length]
+            assert len(ids) == length
+            mean = attention_rows(model, ids, -1).mean((0, 1))
+            writer.writerow([length, n, mean[1:len(prefix)].sum().item(), mean[0].item(), n/length])
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fast", action="store_true")
@@ -215,6 +275,11 @@ def main():
     token_report(tokens)
     model = load_model(QWEN)
     search_report(paragraphs(text, 60 if fast else 500), model)
+    del model
+    model = AutoModel.from_pretrained(QWEN, attn_implementation="eager",
+                                      dtype=torch.float32).to(DEVICE).eval()
+    attention_map(model)
+    dilution(model, text, (64, 256, 768) if fast else (128, 512, 1024))
 
 
 if __name__ == "__main__":
