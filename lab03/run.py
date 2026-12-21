@@ -172,3 +172,82 @@ def generation_report(generator, length):
             row["loop_start"] = first_repeat(ids)
         runs.append(row)
     return dict(model="tiny", prompt=PROMPT, max_new_tokens=length, runs=runs)
+
+
+def save(name, data):
+    (ARTIFACTS / name).write_text(
+        json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def train(model, tok, train_data, val_data, config, fast):
+    optimizer = torch.optim.AdamW(model.parameters(), lr=config["lr"])
+    rng = torch.Generator().manual_seed(SEED)
+    val = windows(val_data, 20, torch.Generator().manual_seed(SEED + 1))
+    steps = config["steps"]
+    interval = 25 if fast else 100
+    checkpoints = {0, 50, 100, steps} if fast else {0, 100, 500, steps}
+    generator = Generator(model, tok)
+    samples = []
+    running = []
+    start = time.perf_counter()
+    with (ARTIFACTS / "train_curve.csv").open("w", encoding="utf-8", newline="") as file:
+        writer = csv.writer(file, lineterminator="\n")
+        writer.writerow(["step", "train_loss", "val_loss"])
+        for step in range(steps + 1):
+            batch = windows(train_data, config["batch"], rng)
+            if step == 0:
+                with torch.no_grad():
+                    running.append(loss(model, *batch))
+            else:
+                model.train()
+                optimizer.zero_grad(set_to_none=True)
+                value = loss(model, *batch)
+                value.backward()
+                optimizer.step()
+                running.append(value.detach())
+
+            if step % interval == 0:
+                model.eval()
+                with torch.no_grad():
+                    train_loss = torch.stack(running).mean().item()
+                    val_loss = loss(model, *val).item()
+                running.clear()
+                writer.writerow([step, train_loss, val_loss])
+                file.flush()
+                print(f"{step:4d}  train={train_loss:.4f}  val={val_loss:.4f}", flush=True)
+            if step in checkpoints:
+                text, _ = generator.generate(PROMPT, 60, temperature=0.8)
+                samples.append(dict(step=step, text=text))
+
+    config["train_minutes"] = (time.perf_counter() - start) / 60
+    save("tiny_config.json", config)
+    save("samples.json", dict(prompt=PROMPT, temperature=0.8, samples=samples))
+    save("generation.json", generation_report(generator, 40 if fast else 80))
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--fast", action="store_true")
+    parser.add_argument("--bpe", type=Path, default=BPE)
+    args = parser.parse_args()
+    ARTIFACTS.mkdir(exist_ok=True)
+    torch.manual_seed(SEED)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    if device == "cpu":
+        torch.set_num_threads(min(4, torch.get_num_threads()))
+    else:
+        torch.set_float32_matmul_precision("high")
+    tok = Tokenizer(args.bpe)
+    train_data, val_data = split_data(tok, device)
+    shape = dict(vocab_size=len(tok.vocab), d_model=128, n_layers=4, n_heads=4, d_ff=512)
+    model = Decoder(**shape).to(device)
+    config = dict(**shape, context=CONTEXT, n_params=sum(p.numel() for p in model.parameters()),
+                  steps=200 if args.fast else 2000, batch=16 if args.fast else 32,
+                  lr=0.001, seed=SEED, train_tokens=len(train_data), val_tokens=len(val_data),
+                  bpe_merges=len(tok.ranks), device=device)
+    train(model, tok, train_data, val_data, config, args.fast)
+
+
+if __name__ == "__main__":
+    main()
