@@ -1,5 +1,8 @@
 """Запуск: python lab02/run.py [--fast]."""
 import argparse
+import torch
+import torch.nn.functional as F
+from transformers import AutoModel
 from functools import lru_cache
 
 from transformers import AutoTokenizer
@@ -101,6 +104,106 @@ def token_report(tokens):
          example_ru=tok.tokenize(ru)[:20]))
 
 
+E5 = "intfloat/multilingual-e5-small"
+DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+QUERIES = [
+    ("Хозяйка вечера несколько дней болела гриппом и утром разослала приглашения",
+     "кашляла несколько дней"),
+    ("Отец говорит, что оба его сына дураки, только один спокойный, а другой беспокойный",
+     "покойный дурак"),
+    ("Богатый и скупой старый князь живет в деревне, его прозвали прусским королем",
+     "прозванный прусским королем"),
+    ("Гости по очереди здоровались с никому не нужной тетушкой",
+     "никому не интересной и не нужной тетушки"),
+    ("Брат удивительно похож на сестру-красавицу, но при этом очень некрасив",
+     "поразительно дурен собой"),
+    ("В гостиную входит невысокий молодой князь с усталым и скучающим взглядом",
+     "усталого, скучающего взгляда"),
+    ("Обедневшая княгиня приехала просить, чтобы ее сына перевели в гвардию",
+     "выхлопотать определение в гвардию"),
+    ("Спор о революции: народ отдал Бонапарту власть, чтобы избавиться от Бурбонов",
+     "избавил его от Бурбонов"),
+    ("Неуклюжий толстый гость по рассеянности взял чужую генеральскую шляпу",
+     "треугольную шляпу с генеральским плюмажем"),
+    ("Мальчика десяти лет отправили за границу с гувернером-аббатом",
+     "гувернером-аббатом за границу"),
+    ("Совет другу: не женись, пока не сделал всего, что мог",
+     "не женись до тех пор"),
+    ("Светлая петербургская ночь, второй час, он едет домой и не может заснуть",
+     "бессумрачная ночь"),
+]
+
+
+def paragraphs(text, limit):
+    selected = []
+    for line in text.splitlines():
+        if 40 <= len(words(line)) <= 120:
+            selected.append(line.strip())
+            if len(selected) == limit:
+                break
+    return selected
+
+
+def load_model(name, attention="sdpa"):
+    dtype = torch.bfloat16 if DEVICE == "cuda" and torch.cuda.is_bf16_supported() else torch.float32
+    return AutoModel.from_pretrained(name, torch_dtype=dtype,
+                                     attn_implementation=attention).to(DEVICE).eval()
+
+
+@torch.inference_mode()
+def vectors(model, tok, texts, e5=False):
+    batches = {"e5": []} if e5 else {"static": [], "contextual": []}
+    for start in range(0, len(texts), 8):
+        batch = tok(texts[start:start+8], padding=True, return_tensors="pt").to(DEVICE)
+        mask = batch.attention_mask.unsqueeze(-1)
+
+        def pool(hidden):
+            mean = (hidden.float() * mask).sum(1) / mask.sum(1)
+            return F.normalize(mean).cpu()
+
+        if e5:
+            batches["e5"].append(pool(model(**batch).last_hidden_state))
+        else:
+            inputs = model.get_input_embeddings()(batch.input_ids)
+            batches["static"].append(pool(inputs))
+            out = model(**batch, use_cache=False, output_hidden_states=True)
+            batches["contextual"].append(pool(out.hidden_states[-1]))
+    return {name: torch.cat(parts) for name, parts in batches.items()}
+
+
+class SearchIndex:
+    def __init__(self, passages, qwen):
+        self.qwen = qwen
+        self.encoder = load_model(E5)
+        self.tok = AutoTokenizer.from_pretrained(E5)
+        self.index = self.embed(passages, "passage")
+
+    def embed(self, texts, prefix):
+        result = vectors(self.qwen, tokenizer(), texts)
+        labeled = [f"{prefix}: {s}" for s in texts]
+        result.update(vectors(self.encoder, self.tok, labeled, e5=True))
+        return result
+
+    def search(self, query, k=5):
+        """Идентификаторы ближайших абзацев для каждого способа."""
+        query_vectors = self.embed([query], "query")
+        return {key: (matrix @ query_vectors[key][0]).topk(k).indices.tolist()
+                for key, matrix in self.index.items()}
+
+
+def search_report(passages, model):
+    save("paragraphs.json", [dict(id=i, text=p) for i, p in enumerate(passages)])
+    index = SearchIndex(passages, model)
+    results = []
+    for query, phrase in QUERIES:
+        answer = next(i for i, p in enumerate(passages) if phrase in p)
+        results.append(dict(query=query, answer_phrase=phrase, answer_id=answer,
+                            top=index.search(query)))
+    recall = {key: sum(row["answer_id"] in row["top"][key] for row in results) / len(results)
+              for key in index.index}
+    save("search.json", dict(k=5, n_paragraphs=len(passages), queries=results, recall_at_k=recall))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fast", action="store_true")
@@ -110,6 +213,8 @@ def main():
     tokens = words(text)
     bpe_report(tokens, 200 if fast else 1500)
     token_report(tokens)
+    model = load_model(QWEN)
+    search_report(paragraphs(text, 60 if fast else 500), model)
 
 
 if __name__ == "__main__":
