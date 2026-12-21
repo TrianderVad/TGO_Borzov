@@ -111,3 +111,64 @@ class Decoder(nn.Module):
 
 def loss(model, x, y):
     return F.cross_entropy(model(x).flatten(0, 1), y.flatten())
+
+
+def pick(logits, temperature, top_p, rng):
+    if temperature == 0:
+        return logits.argmax()
+    scores = logits / temperature
+    if top_p is None:
+        return torch.multinomial(scores.softmax(0), 1, generator=rng)[0]
+    scores, order = scores.sort(descending=True)
+    # Оставляем и первый токен, на котором накопленная масса достигла p.
+    cumulative = scores.softmax(0).cumsum(0)
+    scores[1:] = scores[1:].masked_fill(cumulative[:-1] >= top_p, -torch.inf)
+    return order[torch.multinomial(scores.softmax(0), 1, generator=rng)[0]]
+
+
+def first_repeat(ids):
+    seen = set()
+    for i in range(len(ids) - 3):
+        group = tuple(ids[i:i+4])
+        if group in seen:
+            return i
+        seen.add(group)
+    return None
+
+
+class Generator:
+    def __init__(self, model, tok):
+        self.model = model
+        self.tok = tok
+
+    @torch.inference_mode()
+    def generate(self, prompt, max_new_tokens, temperature=1.0, top_p=None):
+        if temperature < 0 or (top_p is not None and not 0 < top_p <= 1):
+            raise ValueError("Нужны T >= 0 и 0 < top_p <= 1")
+        prefix = self.tok.stream(words(prompt))
+        if not prefix:
+            raise ValueError("В затравке нет русских слов")
+        device = next(self.model.parameters()).device
+        rng = torch.Generator(device=device).manual_seed(SEED)
+        ids = torch.tensor(prefix, device=device)
+        self.model.eval()
+        for _ in range(max_new_tokens):
+            logits = self.model(ids[-CONTEXT:].unsqueeze(0))[0, -1]
+            token = pick(logits, temperature, top_p, rng)
+            ids = torch.cat((ids, token.view(1)))
+        result = ids.tolist()
+        return self.tok.decode(result), result[len(prefix):]
+
+
+def generation_report(generator, length):
+    runs = []
+    modes = [("greedy", 0, None), ("t0.7", 0.7, None),
+             ("t1.5", 1.5, None), ("top_p0.9", 1.0, 0.9)]
+    for name, temperature, top_p in modes:
+        text, ids = generator.generate(PROMPT, length, temperature, top_p)
+        row = dict(name=name, temperature=temperature, top_p=top_p,
+                   text=text, ids=ids, n_tokens=len(ids))
+        if name == "greedy":
+            row["loop_start"] = first_repeat(ids)
+        runs.append(row)
+    return dict(model="tiny", prompt=PROMPT, max_new_tokens=length, runs=runs)
