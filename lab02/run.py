@@ -101,7 +101,7 @@ def token_report(tokens):
 
     save("tokens_per_word.json", dict(tokenizer=QWEN, vocab_size=tok.vocab_size,
          ru=budget(ru), en=budget(ENGLISH), context_tokens=4096,
-         example_ru=tok.tokenize(ru)[:20]))
+         example_ru=[tok.decode([i]) for i in tok.encode(ru)[:20]]))
 
 
 E5 = "intfloat/multilingual-e5-small"
@@ -250,18 +250,28 @@ def attention_map(model):
 
 def dilution(model, text, lengths):
     tok = tokenizer()
-    prefix = tok.encode(INSTRUCTION, add_special_tokens=False)
-    tail = tok.encode("\n" + text[:10000], add_special_tokens=False)
+    # Усредняем пять разных фрагментов, чтобы снизить зависимость от последнего слова.
+    prompts = []
+    for line in paragraphs(text, 5):
+        start = text.index(line)
+        filler = " ".join(text[start:start+10000].split())
+        prompt = tok(INSTRUCTION + "\n" + filler, return_offsets_mapping=True, add_special_tokens=False)
+        # Точка и перевод строки могут оказаться одним токеном.
+        end = sum(a < len(INSTRUCTION) for a, _ in prompt.offset_mapping)
+        prompts.append((prompt.input_ids, end))
+    assert len({end for _, end in prompts}) == 1
     with (ARTIFACTS / "dilution.csv").open("w", newline="", encoding="utf-8") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(["context_len", "instruction_len", "share_on_instruction",
                          "sink_share", "uniform_share"])
-        n = len(prefix) - 1
+        n = prompts[0][1] - 1
         for length in lengths:
-            ids = (prefix + tail)[:length]
-            assert len(ids) == length
-            mean = attention_rows(model, ids, -1).mean((0, 1))
-            writer.writerow([length, n, mean[1:len(prefix)].sum().item(), mean[0].item(), n/length])
+            rows = []
+            for ids, _ in prompts:
+                assert len(ids) >= length
+                rows.append(attention_rows(model, ids[:length], -1).mean((0, 1)))
+            mean = torch.stack(rows).mean(0)
+            writer.writerow([length, n, mean[1:n+1].sum().item(), mean[0].item(), n/length])
 
 
 def main():
