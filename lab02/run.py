@@ -1,5 +1,8 @@
 """Запуск: python lab02/run.py [--fast]."""
 import argparse
+from functools import lru_cache
+
+from transformers import AutoTokenizer
 import json
 import re
 from collections import Counter
@@ -71,6 +74,33 @@ def bpe_report(tokens, steps):
          examples={w: encode(w, ranks) for w in ("наполеон", "сказала", "неудовольствие")}))
 
 
+QWEN = "Qwen/Qwen3-0.6B-Base"
+ENGLISH = "The prince had been talking for almost an hour, and the guests were growing tired. Anna looked at the clock, then at the window, then at the clock again. Nobody dared to leave before the host, and the host did not seem to notice the time at all. A servant brought tea, and the conversation turned, as it always did in that house, to the war and to the emperor."
+
+
+@lru_cache(maxsize=1)
+def tokenizer():
+    return AutoTokenizer.from_pretrained(QWEN)
+
+
+def count_tokens(text):
+    return len(tokenizer().encode(text, add_special_tokens=False))
+
+
+def token_report(tokens):
+    ru = " ".join(tokens[500:600])
+    tok = tokenizer()
+
+    def budget(text):
+        n = len(text.split())
+        size = count_tokens(text)
+        return dict(words=n, tokens=size, tokens_per_word=size/n, words_in_context=4096*n//size)
+
+    save("tokens_per_word.json", dict(tokenizer=QWEN, vocab_size=tok.vocab_size,
+         ru=budget(ru), en=budget(ENGLISH), context_tokens=4096,
+         example_ru=tok.tokenize(ru)[:20]))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fast", action="store_true")
@@ -79,6 +109,7 @@ def main():
     text = corpus()
     tokens = words(text)
     bpe_report(tokens, 200 if fast else 1500)
+    token_report(tokens)
 
 
 if __name__ == "__main__":
