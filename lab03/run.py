@@ -180,7 +180,7 @@ def save(name, data):
     )
 
 
-def train(model, tok, train_data, val_data, config, fast):
+def train(model, tok, train_data, val_data, config, fast, primary=True):
     optimizer = torch.optim.AdamW(model.parameters(), lr=config["lr"])
     rng = torch.Generator().manual_seed(SEED)
     val = windows(val_data, 20, torch.Generator().manual_seed(SEED + 1))
@@ -191,7 +191,8 @@ def train(model, tok, train_data, val_data, config, fast):
     samples = []
     running = []
     start = time.perf_counter()
-    with (ARTIFACTS / "train_curve.csv").open("w", encoding="utf-8", newline="") as file:
+    filename = "train_curve.csv" if primary else f"curve_{config['d_model']}.csv"
+    with (ARTIFACTS / filename).open("w", encoding="utf-8", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
         writer.writerow(["step", "train_loss", "val_loss"])
         for step in range(steps + 1):
@@ -216,23 +217,49 @@ def train(model, tok, train_data, val_data, config, fast):
                 writer.writerow([step, train_loss, val_loss])
                 file.flush()
                 print(f"{step:4d}  train={train_loss:.4f}  val={val_loss:.4f}", flush=True)
-            if step in checkpoints:
+            if primary and step in checkpoints:
                 text, _ = generator.generate(PROMPT, 60, temperature=0.8)
                 samples.append(dict(step=step, text=text))
 
     config["train_minutes"] = (time.perf_counter() - start) / 60
+    if not primary:
+        return
     save("tiny_config.json", config)
     save("samples.json", dict(prompt=PROMPT, temperature=0.8, samples=samples))
     save("generation.json", generation_report(generator, 40 if fast else 80))
+
+
+def plot_scaling(widths):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, ax = plt.subplots(figsize=(9, 5), layout="constrained")
+    for width, color in zip(widths, ("#b9501d", "#245cb2", "#007667")):
+        name = "train_curve.csv" if width == 128 else f"curve_{width}.csv"
+        with (ARTIFACTS / name).open(encoding="utf-8") as file:
+            rows = list(csv.DictReader(file))
+        steps = [int(r["step"]) for r in rows]
+        values = [float(r["val_loss"]) for r in rows]
+        ax.plot(steps, values, ".-", label=f"d = {width}", color=color)
+        ax.annotate(f"{values[-1]:.2f}", (steps[-1], values[-1]),
+                    xytext=(6, -6 if width == 256 else 4), va="center",
+                    textcoords="offset points", color=color)
+    ax.set(title="Потери на 20 фиксированных окнах романа", xlabel="Шаг AdamW",
+           ylabel="Кросс-энтропия, нат на токен", xlim=(0, steps[-1] * 1.09))
+    ax.grid(alpha=0.2)
+    ax.legend()
+    fig.savefig(ARTIFACTS / "scaling.png", dpi=150)
+    plt.close(fig)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--fast", action="store_true")
     parser.add_argument("--bpe", type=Path, default=BPE)
+    parser.add_argument("--scaling", action="store_true", help="сравнить ширины 64, 128, 256")
     args = parser.parse_args()
     ARTIFACTS.mkdir(exist_ok=True)
-    torch.manual_seed(SEED)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if device == "cpu":
         torch.set_num_threads(min(4, torch.get_num_threads()))
@@ -240,13 +267,19 @@ def main():
         torch.set_float32_matmul_precision("high")
     tok = Tokenizer(args.bpe)
     train_data, val_data = split_data(tok, device)
-    shape = dict(vocab_size=len(tok.vocab), d_model=128, n_layers=4, n_heads=4, d_ff=512)
-    model = Decoder(**shape).to(device)
-    config = dict(**shape, context=CONTEXT, n_params=sum(p.numel() for p in model.parameters()),
-                  steps=200 if args.fast else 2000, batch=16 if args.fast else 32,
-                  lr=0.001, seed=SEED, train_tokens=len(train_data), val_tokens=len(val_data),
-                  bpe_merges=len(tok.ranks), device=device)
-    train(model, tok, train_data, val_data, config, args.fast)
+    widths = (64, 128, 256) if args.scaling else (128,)
+    for width in widths:
+        torch.manual_seed(SEED)
+        shape = dict(vocab_size=len(tok.vocab), d_model=width, n_layers=4, n_heads=4, d_ff=4*width)
+        model = Decoder(**shape).to(device)
+        config = dict(**shape, context=CONTEXT, n_params=sum(p.numel() for p in model.parameters()),
+                      steps=200 if args.fast else 2000, batch=16 if args.fast else 32,
+                      lr=0.001, seed=SEED, train_tokens=len(train_data), val_tokens=len(val_data),
+                      bpe_merges=len(tok.ranks), device=device)
+        print(f"width={width}, parameters={config['n_params']}", flush=True)
+        train(model, tok, train_data, val_data, config, args.fast, primary=width == 128)
+    if args.scaling:
+        plot_scaling(widths)
 
 
 if __name__ == "__main__":
