@@ -113,11 +113,11 @@ GROUNDED = ("Ответь на вопрос только по приведённ
 
 
 def parse(raw):
-    match = re.search(r"\{.*?\}", raw, re.DOTALL)
-    if not match:
+    start = raw.find("{")
+    if start < 0:
         return "", None
     try:
-        obj = json.loads(match.group())
+        obj, _ = json.JSONDecoder().raw_decode(raw, start)
     except json.JSONDecodeError:
         return "", None
     answer, source = obj.get("answer"), obj.get("source")
