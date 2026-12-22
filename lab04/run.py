@@ -127,7 +127,10 @@ def main():
                 break
             from peft import PeftModel
             model = PeftModel.from_pretrained(model, ADAPTER).eval()
-        raw, timing = predict(model, tok, test["text"], demos if mode == "few_shot" else [])
+        examples = demos if mode == "few_shot" else []
+        if not args.fast:
+            predict(model, tok, ["Отзыв для прогрева."], examples)
+        raw, timing = predict(model, tok, test["text"], examples)
         preds = [parse(answer) for answer in raw]
         for row, answer, pred in zip(rows, raw, preds):
             row[mode] = pred
