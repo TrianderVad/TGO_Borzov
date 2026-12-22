@@ -63,3 +63,79 @@ def prepare(questions, directory, builder):
             raise ValueError(f"Вопрос {q['id']} не помещается в контекст")
         requests.append((prompt, dict(id=q["id"], top=top, scores=scores, prompt_tokens=count)))
     return requests
+
+
+@contextmanager
+def serve(server, path, stats):
+    args = [server, "--model", str(path), "--host", "127.0.0.1", "--port", "8090",
+            "--ctx-size", str(CTX), "--parallel", "1", "--cache-ram", "0"]
+    proc = subprocess.Popen(args, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    done = Event()
+    try:
+        process = psutil.Process(proc.pid)
+        deadline = time.monotonic() + 180
+        while proc.poll() is None:
+            try:
+                with urlopen(HOST + "/health", timeout=2) as response:
+                    if response.status == 200:
+                        break
+            except (URLError, TimeoutError):
+                pass
+            if time.monotonic() > deadline:
+                raise TimeoutError("Сервер не готов через 180 секунд")
+            time.sleep(0.25)
+        else:
+            raise RuntimeError(f"llama-server завершился с кодом {proc.returncode}")
+
+        def sample():
+            while not done.is_set():
+                try:
+                    rss = process.memory_info().rss
+                except psutil.NoSuchProcess:
+                    return
+                stats["rss_bytes"] = max(stats.get("rss_bytes", 0), rss)
+                done.wait(0.02)
+
+        monitor = Thread(target=sample, daemon=True)
+        monitor.start()
+        try:
+            yield
+        finally:
+            done.set()
+            monitor.join()
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+
+def completion(prompt):
+    body = dict(prompt=prompt, n_predict=64, temperature=0, stream=True, cache_prompt=False)
+    request = Request(HOST + "/completion", data=json.dumps(body).encode(),
+                      headers={"Content-Type": "application/json"})
+    pieces = []
+    first = None
+    started = datetime.now(timezone.utc).isoformat()
+    start = time.perf_counter()
+    with urlopen(request, timeout=180) as response:
+        for line in response:
+            if not line.startswith(b"data:"):
+                continue
+            data = line[5:].strip()
+            if data == b"[DONE]":
+                break
+            event = json.loads(data)
+            if "error" in event:
+                raise RuntimeError(event["error"])
+            if event.get("content"):
+                if first is None:
+                    first = time.perf_counter() - start
+                pieces.append(event["content"])
+    elapsed = time.perf_counter() - start
+    if first is None:
+        raise ValueError("Сервер не вернул текст")
+    return dict(started=started, ttft_sec=first, total_sec=elapsed, raw="".join(pieces))
