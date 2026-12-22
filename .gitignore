@@ -27,3 +27,6 @@ part-time/lectures/*/*.pptx
 tools/
 
 /lab05/data/
+
+/lab06/data/
+/lab06/models/
