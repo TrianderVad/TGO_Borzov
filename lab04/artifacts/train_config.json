@@ -1,0 +1,30 @@
+{
+  "model": "Qwen/Qwen3-0.6B",
+  "dataset": "mteb/GeoreviewClassification",
+  "lora_r": 8,
+  "lora_alpha": 16,
+  "target_modules": [
+    "q_proj",
+    "k_proj",
+    "v_proj",
+    "o_proj",
+    "gate_proj",
+    "up_proj",
+    "down_proj"
+  ],
+  "lora_dropout": 0.05,
+  "trainable_params": 5046272,
+  "total_params": 601096192,
+  "trainable_pct": 0.8395115569123419,
+  "train_examples": 5000,
+  "epochs": 1,
+  "steps": 625,
+  "batch": 8,
+  "lr": 0.0002,
+  "max_len": 256,
+  "train_minutes": 3.1486743133333372,
+  "peak_memory_gb": 8.86172416,
+  "device": "cuda",
+  "dtype": "torch.bfloat16",
+  "seed": 42
+}
