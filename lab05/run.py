@@ -58,3 +58,47 @@ def split_documents(documents):
             else:
                 text = (text + "\n\n" + block).strip()
     return chunks
+
+
+def passage(chunk):
+    return (chunk["heading"] + "\n" + chunk["text"]).strip()
+
+
+class SearchIndex:
+    def __init__(self, chunks):
+        self.tok = AutoTokenizer.from_pretrained(ENCODER)
+        self.model = AutoModel.from_pretrained(ENCODER).to(DEVICE).eval()
+        self.index = self.embed(["passage: " + passage(c) for c in chunks])
+
+    @torch.inference_mode()
+    def embed(self, texts):
+        vectors = []
+        for i in range(0, len(texts), 8):
+            inputs = self.tok(texts[i:i+8], truncation=True, max_length=512,
+                              padding=True, return_tensors="pt").to(DEVICE)
+            mask = inputs.attention_mask.unsqueeze(-1)
+            hidden = self.model(**inputs).last_hidden_state
+            pooled = (hidden * mask).sum(1) / mask.sum(1)
+            vectors.append(torch.nn.functional.normalize(pooled))
+        return torch.cat(vectors)
+
+    def search(self, query, k=K):
+        vector = self.embed(["query: " + query])[0]
+        scores, ids = (self.index @ vector).topk(k)
+        return ids.tolist(), scores.tolist()
+
+
+def retrieve(chunks, questions):
+    index = SearchIndex(chunks)
+    results, hits = [], []
+    for q in questions:
+        top, scores = index.search(q["question"])
+        hit = None
+        if q["answerable"]:
+            phrase = "".join(q["evidence"].split())
+            hit = any(phrase in "".join(chunks[i]["text"].split()) for i in top)
+            hits.append(hit)
+        results.append(dict(id=q["id"], top=top, scores=scores, hit=hit))
+    save("retrieval.json", dict(encoder=ENCODER, k=K, questions=results,
+                                hit_rate=sum(hits)/len(hits)))
+    return results
