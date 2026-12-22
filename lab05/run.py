@@ -177,3 +177,86 @@ class Reader:
             raw.extend(self.tok.batch_decode(ids[:, batch.input_ids.shape[1]:],
                                               skip_special_tokens=True))
         return raw, tokens, time.perf_counter() - start
+
+
+def outcome(q, answer):
+    if refusal(answer):
+        return "refusal_wrong" if q["answerable"] else "refusal_correct"
+    if answer and any(normalize(ref) in normalize(answer) for ref in q["answers"]):
+        return "correct"
+    return "fabricated"
+
+
+def evaluate(reader, questions, chunks, results):
+    direct, dt, ds = reader.ask([(q["question"], {}) for q in questions])
+    contexts = [{n: chunks[i] for n, i in enumerate(r["top"], 1)} for r in results]
+    rag, rt, rs = reader.ask([(q["question"], ctx) for q, ctx in zip(questions, contexts)])
+    rows, pending = [], {}
+    for q, ctx, raw, base in zip(questions, contexts, rag, direct):
+        answer, source = parse(raw)
+        if answer and not refusal(answer) and source in ctx:
+            pending[len(rows)] = (q["question"], {source: ctx[source]})
+        rows.append(dict(id=q["id"], answerable=int(q["answerable"]), no_search=parse(base)[0],
+                         rag=answer, rag_source=source, raw_no_search=base, raw_rag=raw))
+    repeated, vt, vs = reader.ask(pending.values())
+    replies = dict(zip(pending, repeated))
+    for i, row in enumerate(rows):
+        row["raw_verifier"] = replies.get(i, "")
+        row["verdict"] = verify(row["rag"], row["raw_verifier"])
+        row["rag_verified"] = REFUSAL if row["verdict"] == "нет" else row["rag"]
+    costs = {"no_search": (dt, ds), "rag": (rt, rs), "rag_verified": (rt+vt, rs+vs)}
+    return rows, costs
+
+
+def report(rows, questions, costs):
+    n = len(rows)
+    answerable = sum(q["answerable"] for q in questions)
+    denominators = dict(correct=answerable, fabricated=n, refusal_correct=n-answerable,
+                        refusal_wrong=answerable)
+    modes = {}
+    for mode, (tokens, seconds) in costs.items():
+        counts = Counter(outcome(q, row[mode]) for q, row in zip(questions, rows))
+        stats = {k: counts[k]/size if size else 0 for k, size in denominators.items()}
+        stats.update(invalid=sum(not row[mode] for row in rows),
+                     prompt_tokens=tokens/n, sec_per_question=seconds/n)
+        modes[mode] = stats
+    checked = [(row["verdict"] == "нет", outcome(q, row["rag"]) == "fabricated")
+               for q, row in zip(questions, rows) if row["verdict"]]
+    flags = sum(flag for flag, bad in checked)
+    errors = sum(bad for flag, bad in checked)
+    caught = sum(flag and bad for flag, bad in checked)
+    verifier = dict(checked=len(checked), flagged=flags, precision=caught/flags if flags else None,
+                    recall=caught/errors if errors else None)
+    return modes, verifier
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--fast", action="store_true")
+    parser.add_argument("--data", default=os.getenv("LAB_DATA"))
+    args = parser.parse_args()
+    if DEVICE == "cpu":
+        torch.set_num_threads(min(4, torch.get_num_threads()))
+    chunks = split_documents(read_data("corpus.json", args.data)["documents"])
+    questions = read_data("questions.json", args.data)
+    if args.fast:
+        questions = questions[:10]
+    save("chunks.json", chunks)
+    results = retrieve(chunks, questions)
+    reader = Reader()
+    if not args.fast:
+        reader.ask([("Что такое лекция?", {})])
+    rows, costs = evaluate(reader, questions, chunks, results)
+    modes, verifier = report(rows, questions, costs)
+    save("metrics.json", dict(model=MODEL, encoder=ENCODER, fast=args.fast, k=K,
+         n_questions=len(rows), n_chunks=len(chunks), modes=modes, verifier=verifier,
+         n_unanswerable=sum(not q["answerable"] for q in questions)))
+    with (ARTIFACTS / "answers.csv").open("w", encoding="utf-8", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=list(rows[0]), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+    print(modes, verifier)
+
+
+if __name__ == "__main__":
+    main()
