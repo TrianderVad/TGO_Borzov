@@ -1,0 +1,5 @@
+!eval/digits/*.csv
+!eval/results/*.csv
+.env
+*.db
+*.db-*

@@ -1,0 +1,48 @@
+[
+  {
+    "id": "56e36e5cd8b349c5b8c61a2e492c712e",
+    "status": "FINISHED",
+    "params": {
+      "labels": "words",
+      "mode": "zero",
+      "examples": "0",
+      "model": "Qwen/Qwen3-0.6B",
+      "threshold": "0.7",
+      "n": "45",
+      "device": "cpu"
+    },
+    "metrics": {
+      "accuracy": 0.37777777777777777,
+      "macro_f1": 0.2796352583586626,
+      "review_rate": 0.5777777777777777,
+      "automatic": 19.0,
+      "mean_seconds": 1.158992595333335,
+      "max_seconds": 2.3997539560000405,
+      "mean_tokens": 203.37777777777777,
+      "auto_accuracy": 0.6842105263157895
+    }
+  },
+  {
+    "id": "8e7cf0cee0ae4eeca389f61f6b74a927",
+    "status": "FINISHED",
+    "params": {
+      "labels": "words",
+      "mode": "few",
+      "examples": "3",
+      "model": "Qwen/Qwen3-0.6B",
+      "threshold": "0.7",
+      "n": "45",
+      "device": "cpu"
+    },
+    "metrics": {
+      "accuracy": 0.4444444444444444,
+      "macro_f1": 0.35518648018648014,
+      "review_rate": 0.6666666666666667,
+      "automatic": 15.0,
+      "mean_seconds": 1.0962128114888956,
+      "max_seconds": 1.4266926489999605,
+      "mean_tokens": 263.3777777777778,
+      "auto_accuracy": 0.7333333333333333
+    }
+  }
+]

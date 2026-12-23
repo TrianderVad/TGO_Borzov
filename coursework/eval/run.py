@@ -38,8 +38,8 @@ def evaluate(client: httpx.Client, data: list[dict], mode: str) -> dict:
                    mean_tokens=mean(r["tokens"] for r in rows))
     if auto:
         metrics["auto_accuracy"] = mean(r["correct"] for r in auto)
-    with mlflow.start_run(run_name=mode) as run:
-        mlflow.log_params(dict(mode=mode, examples=3 if mode=="few" else 0,
+    with mlflow.start_run(run_name="words-"+mode) as run:
+        mlflow.log_params(dict(labels="words", mode=mode, examples=3 if mode=="few" else 0,
                                model="Qwen/Qwen3-0.6B", threshold=0.70, n=len(data), device="cpu"))
         mlflow.log_metrics(metrics)
         mlflow.log_artifact(str(path))
