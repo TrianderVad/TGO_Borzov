@@ -1,0 +1,30 @@
+name: reviewdesk
+services:
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    image: reviewdesk-api:local
+    environment:
+      CPU_THREADS: ${CPU_THREADS:-4}
+      MLFLOW_TRACKING_URI: http://tracking:5000
+    volumes:
+      - logs:/data
+      - weights:/cache
+      - ./eval/results:/app/eval/results
+    depends_on:
+      - tracking
+  tracking:
+    image: reviewdesk-api:local
+    pull_policy: never
+    command: ["mlflow","server","--host","0.0.0.0","--port","5000","--workers","1","--backend-store-uri","sqlite:////data/experiments.db","--artifacts-destination","/data/artifacts","--allowed-hosts","tracking:5000,localhost:*,127.0.0.1:*"]
+    ports: ["127.0.0.1:${MLFLOW_PORT:-5086}:5000"]
+    volumes: [experiments:/data]
+  web:
+    build: web
+    depends_on: [api]
+    ports: ["127.0.0.1:${WEB_PORT:-8186}:80"]
+volumes:
+  logs:
+  weights:
+  experiments:

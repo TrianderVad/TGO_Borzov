@@ -1,0 +1,13 @@
+flowchart TB
+    A["Оператор · браузер"] -->|"HTTP :8186"| B["Nginx · HTML / JS"]
+    B -->|"HTTP JSON · /api"| C["FastAPI · очередь и проверка"]
+    C -->|"2 промпта · PyTorch CPU"| D["Qwen3-0.6B"]
+    D -.->|"HTTPS · первая загрузка"| H["Hugging Face Hub"]
+    C -->|"SQL · журнал и метки"| E[("SQLite · reviews.db")]
+    F["Оценка · 45 отзывов"] -->|"HTTP · scope=eval"| C
+    F -->|"REST · параметры и метрики"| G["MLflow · :5086"]
+    G -->|"SQL и CSV"| I[("База экспериментов и артефакты")]
+    classDef model fill:#d1fae5,stroke:#16735b,color:#143e37
+    classDef core fill:#e1ecff,stroke:#355e99,color:#142947
+    class C,D model
+    class A,B,F,G core

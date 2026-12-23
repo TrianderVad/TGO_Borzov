@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Отметка · Разметка отзывов</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6fa;color:#192842;font:15px/1.5 "Segoe UI",Arial,sans-serif}
+header{background:#152741;color:white}header>div,main{max-width:1160px;margin:auto;padding:0 28px}
+header>div,.row,.tabs{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+header>div{height:74px}strong{font-size:21px;letter-spacing:-.6px}.logo{background:#6ee6c4;color:#142942;font-size:23px;border-radius:10px;width:36px;text-align:center;font-weight:bold}
+header small{color:#c3d1e4}#status{margin-left:auto;font-size:13px;color:#99efd6}
+h1{font-size:32px;letter-spacing:-1px;margin:32px 0 2px}h2{font-size:18px;margin:0}p{margin:6px 0 14px}
+small,.muted,label{color:#51647f;font-size:13px}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:22px 0}
+.card,article{background:white;border:1px solid #dfe5ef;border-radius:14px;padding:21px}.grid .card{padding:16px 20px}
+b.number{font-size:27px;display:block;margin-top:3px;letter-spacing:-.7px}.layout{display:grid;grid-template-columns:340px 1fr;gap:24px;align-items:start}
+textarea,select,button{font:inherit;border:1px solid #d2dbe7;border-radius:8px;padding:10px;background:white;color:inherit}
+textarea,select{width:100%;margin:5px 0 10px}textarea{resize:vertical;min-height:145px}button{cursor:pointer;font-weight:600;font-size:14px}
+button:hover{border-color:#166850;color:#166850}button:disabled{opacity:.55;cursor:wait}.primary{background:#126954;color:white;width:100%;border:0;padding:13px;margin:6px 0}.primary:hover{color:white;background:#09543f}
+.tabs{gap:4px;margin:0 0 12px}.tabs button{background:transparent;border-color:transparent}.tabs .active{color:#124f46;background:#d9f3ea}
+article{margin-bottom:12px;padding:18px 22px;overflow-wrap:anywhere}article p{font-size:16px;margin:12px 0}.badge{display:inline-block;background:#fff0d3;color:#8a5002;border-radius:7px;padding:4px 9px;font-size:13px;font-weight:600}.ok{background:#ddf4e9;color:#12654e}
+.end{margin-left:auto}.choices{border-top:1px solid #e8ecf3;margin-top:16px;padding-top:14px;gap:8px}.choices button{padding:7px 12px;font-size:13px}
+#msg{color:#076444;padding:6px 0;font-size:14px}#msg.err{color:#a72922}footer{margin:24px 0;color:#586b83;font-size:13px}
+@media(max-width:850px){.layout{grid-template-columns:1fr}.grid{grid-template-columns:1fr 1fr}header small{display:none}header>div,main{padding:0 14px}.grid .card{padding:10px}b.number{font-size:22px}}
+</style>
+<header><div><span class="logo">✓</span><strong>Отметка</strong><small>Контроль качества разметки</small><span id="status">Подключение…</span></div></header>
+<main><h1>Разметка отзывов</h1><div class="muted">Два независимых запроса к Qwen3. Спорные оценки проверяет человек.</div>
+<div class="grid" id="stats"></div><div class="layout"><aside class="card">
+<h2>Новый отзыв</h2><p class="muted">Вставьте текст без персональных данных.</p>
+<form id="form"><label for="text">Текст отзыва</label>
+<textarea id="text" minlength="3" maxlength="1000" required placeholder="Например, еда отличная, но заказ пришлось ждать целый час."></textarea>
+<label for="mode">Первая классификация</label><select id="mode"><option value="few">С тремя примерами</option><option value="zero">Без примеров</option></select>
+<button class="primary" id="send">Разметить отзыв →</button></form>
+<div role="status" id="msg"></div>
+<small>Проверка нужна, если метки различаются или уверенность хотя бы одного ответа ниже 70%.</small>
+</aside><section><div class="tabs"><button class="active" id="all">Все отзывы</button><button id="pending">На проверке</button><button id="refresh" class="end">↻ Обновить</button></div><div id="list"></div>
+<button id="more" hidden>Показать ещё</button></section></div>
+<footer id="info"></footer></main>
+<script>
+const $=id=>document.getElementById(id), names={negative:"Негатив",mixed:"Смешанный",positive:"Позитив"};
+let pending=false, before=null;
+function note(s,err=false){$('msg').textContent=s;$('msg').className=err?'err':''}
+async function request(path,method='GET',body){
+ const res=await fetch('/api/'+path,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ if(!res.ok)throw Error(res.status===409?'Запись уже закрыта. Обновите список.':res.status===422?'Проверьте длину текста.':'Сервис недоступен. Повторите позже.');
+ return res.json()
+}
+function card(r){
+ const a=document.createElement('article');
+ const tag=r.final?(r.reviewed?'Проверено':'Авто')+' · '+names[r.final]:({disagree:'Метки расходятся',uncertain:'Низкая уверенность',error:'Ошибка модели'})[r.reason];
+ a.innerHTML='<div class="row"><small>№ '+r.id+' · '+(r.mode==='few'?'С примерами':'Без примеров')+'</small><span class="badge end '+(r.final?'ok':'')+'">'+tag+'</span></div><p></p><div class="muted"></div>';
+ a.querySelector('p').textContent=r.text;
+ if(r.label)a.querySelector('.muted').textContent='Модель: '+names[r.label]+'   ·   Проверка: '+names[r.check_label]+'   ·   Уверенность: '+Math.round(r.confidence*100)+'%   ·   '+r.seconds.toFixed(2)+' с';
+ if(!r.final&&r.label){
+ const buttons=document.createElement('div');buttons.className='row choices';buttons.innerHTML='<small>Итоговая метка</small>';
+ for(const [label,title] of Object.entries(names)){
+ const b=document.createElement('button');b.textContent=title;
+ b.onclick=async()=>{try{await request('reviews/'+r.id,'PATCH',{label});note('Решение сохранено · '+title);await refresh()}catch(e){note(e.message,true)}};
+ buttons.append(b)}a.append(buttons)}
+ return a
+}
+async function refresh(append=false){
+ try{
+ const [m,rows]=await Promise.all([request('metrics'),request('reviews?pending='+pending+(append?'&before='+before:''))]);
+ $('status').textContent='●  Qwen3-0.6B · CPU';
+ $('stats').innerHTML=[['Всего отзывов',m.count],['На проверке',m.pending],['Проверено вручную',m.manual],['Среднее время',m.mean.toFixed(2)+' с']].map(([k,v])=>'<div class="card"><small>'+k+'</small><b class="number">'+v+'</b></div>').join('');
+ $('info').textContent='p95: '+m.p95.toFixed(2)+' с   ·   Вход: '+m.input_tokens+' токенов   ·   Выход: '+m.output_tokens+'   ·   Отказы: '+(100*m.refusal_rate).toFixed(1)+'%';
+ $('pending').textContent='На проверке · '+m.pending;
+ if(!append)$('list').replaceChildren();
+ if(!rows.length&&!append)$('list').innerHTML='<div class="card">'+(pending?'Очередь пуста.':'Здесь появятся размеченные отзывы. Добавьте первый отзыв в форму.')+'</div>';
+ for(const r of rows)$('list').append(card(r));
+ before=rows.at(-1)?.id;$('more').hidden=rows.length<50
+ }catch(e){$('status').textContent='Модель загружается или недоступна';setTimeout(()=>refresh(),5000)}
+}
+function tab(p){pending=p;$('all').classList.toggle('active',!p);$('pending').classList.toggle('active',p);refresh()}
+$('all').onclick=()=>tab(false);$('pending').onclick=()=>tab(true);$('refresh').onclick=()=>refresh();$('more').onclick=()=>refresh(true);
+$('form').onsubmit=async e=>{e.preventDefault();$('send').disabled=true;note('Сравниваем два ответа…');
+ try{const r=await request('reviews','POST',{text:$('text').value,mode:$('mode').value});$('text').value='';note(r.final?'Принято · '+names[r.final]:'Нужна проверка · № '+r.id);tab(false)}catch(e){note(e.message,true)}finally{$('send').disabled=false}};
+refresh()
+</script></html>

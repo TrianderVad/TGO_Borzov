@@ -1,0 +1,45 @@
+[
+  {
+    "id": "064b142cab774fd2baf7abca61743bd6",
+    "status": "FINISHED",
+    "params": {
+      "mode": "zero",
+      "examples": "0",
+      "model": "Qwen/Qwen3-0.6B",
+      "threshold": "0.7",
+      "n": "45",
+      "device": "cpu"
+    },
+    "metrics": {
+      "accuracy": 0.4444444444444444,
+      "macro_f1": 0.36638176638176634,
+      "review_rate": 1.0,
+      "automatic": 0.0,
+      "mean_seconds": 1.034237182555556,
+      "max_seconds": 1.4405388469999707,
+      "mean_tokens": 249.17777777777778
+    }
+  },
+  {
+    "id": "ecf33776593e49d5a3a7bb327feeeb6f",
+    "status": "FINISHED",
+    "params": {
+      "mode": "few",
+      "examples": "3",
+      "model": "Qwen/Qwen3-0.6B",
+      "threshold": "0.7",
+      "n": "45",
+      "device": "cpu"
+    },
+    "metrics": {
+      "accuracy": 0.4444444444444444,
+      "macro_f1": 0.3496732026143791,
+      "review_rate": 0.9777777777777777,
+      "automatic": 1.0,
+      "mean_seconds": 1.5789463173999971,
+      "max_seconds": 2.3282981840000048,
+      "mean_tokens": 327.1777777777778,
+      "auto_accuracy": 0.0
+    }
+  }
+]

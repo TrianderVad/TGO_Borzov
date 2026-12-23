@@ -1,0 +1,7 @@
+*
+!api
+!requirements.txt
+!tests
+!eval
+eval/results
+**/__pycache__
