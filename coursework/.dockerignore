@@ -5,3 +5,5 @@
 !eval
 eval/results
 **/__pycache__
+eval/plain
+eval/holdout

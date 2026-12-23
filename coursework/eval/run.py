@@ -1,4 +1,5 @@
 """Сравнить две инструкции на одной выборке через HTTP и экспортировать MLflow."""
+import argparse
 import csv
 import json
 import os
@@ -10,10 +11,10 @@ import mlflow
 from sklearn.metrics import f1_score
 
 ROOT = Path(__file__).resolve().parent
-OUT = ROOT / "results"
 
 
-def evaluate(client: httpx.Client, data: list[dict], mode: str) -> dict:
+
+def evaluate(client: httpx.Client, data: list[dict], mode: str, folder: Path) -> dict:
     """Эталон остаётся у клиента. Ошибкой считается несовпадение первой метки."""
     rows = []
     for case in data:
@@ -23,7 +24,7 @@ def evaluate(client: httpx.Client, data: list[dict], mode: str) -> dict:
                          second=result["check_label"], confidence=result["confidence"],
                          reason=result["reason"], seconds=result["seconds"],
                          tokens=result["input_tokens"], correct=int(case["label"]==result["label"])))
-    path = OUT / f"{mode}.csv"
+    path = folder / f"{mode}.csv"
     with path.open("w", encoding="utf-8", newline="") as file:
         writer = csv.DictWriter(file, fieldnames=list(rows[0]), lineterminator="\n")
         writer.writeheader()
@@ -38,8 +39,8 @@ def evaluate(client: httpx.Client, data: list[dict], mode: str) -> dict:
                    mean_tokens=mean(r["tokens"] for r in rows))
     if auto:
         metrics["auto_accuracy"] = mean(r["correct"] for r in auto)
-    with mlflow.start_run(run_name="words-"+mode) as run:
-        mlflow.log_params(dict(labels="words", mode=mode, examples=3 if mode=="few" else 0,
+    with mlflow.start_run(run_name=folder.name+"-"+mode) as run:
+        mlflow.log_params(dict(dataset=folder.name, labels="words", mode=mode, examples=3 if mode!="zero" else 0,
                                model="Qwen/Qwen3-0.6B", threshold=0.70, n=len(data), device="cpu"))
         mlflow.log_metrics(metrics)
         mlflow.log_artifact(str(path))
@@ -50,13 +51,18 @@ def evaluate(client: httpx.Client, data: list[dict], mode: str) -> dict:
 
 
 def main() -> None:
-    """Запустить обе конфигурации и сохранить фактические данные двух запусков."""
-    OUT.mkdir(exist_ok=True)
-    data = json.loads((ROOT/"reviews.json").read_text(encoding="utf-8"))
+    """Запустить выбранные конфигурации и экспортировать завершённые запуски."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--set", choices=["results","plain","holdout"], default="results")
+    group = vars(parser.parse_args())["set"]
+    folder = ROOT / group
+    folder.mkdir(exist_ok=True)
+    modes = ("zero","few") if group=="results" else ("plain",)
+    data = json.loads((ROOT/("holdout.json" if group=="holdout" else "reviews.json")).read_text(encoding="utf-8"))
     mlflow.set_experiment("GeoReview")
     with httpx.Client(base_url=os.getenv("API_URL","http://127.0.0.1:8000"), timeout=120) as client:
-        runs = [evaluate(client,data,m) for m in ("zero","few")]
-    (OUT/"mlflow.json").write_text(json.dumps(runs, indent=2)+"\n", encoding="utf-8")
+        runs = [evaluate(client,data,m,folder) for m in modes]
+    (folder/"mlflow.json").write_text(json.dumps(runs, indent=2)+"\n", encoding="utf-8")
     print(runs)
 
 

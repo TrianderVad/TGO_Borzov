@@ -21,12 +21,12 @@ article{margin-bottom:12px;padding:18px 22px;overflow-wrap:anywhere}article p{fo
 @media(max-width:850px){.layout{grid-template-columns:1fr}.grid{grid-template-columns:1fr 1fr}header small{display:none}header>div,main{padding:0 14px}.grid .card{padding:10px}b.number{font-size:22px}}
 </style>
 <header><div><span class="logo">✓</span><strong>Отметка</strong><small>Контроль качества разметки</small><span id="status">Подключение…</span></div></header>
-<main><h1>Разметка отзывов</h1><div class="muted">Два независимых запроса к Qwen3. Спорные оценки проверяет человек.</div>
+<main><h1>Разметка отзывов</h1><div class="muted">Два варианта запроса к Qwen3. Спорные оценки проверяет человек.</div>
 <div class="grid" id="stats"></div><div class="layout"><aside class="card">
 <h2>Новый отзыв</h2><p class="muted">Вставьте текст без персональных данных.</p>
 <form id="form"><label for="text">Текст отзыва</label>
 <textarea id="text" minlength="3" maxlength="1000" required placeholder="Например, еда отличная, но заказ пришлось ждать целый час."></textarea>
-<label for="mode">Первая классификация</label><select id="mode"><option value="few">С тремя примерами</option><option value="zero">Без примеров</option></select>
+<label for="mode">Первая классификация</label><select id="mode"><option value="plain">Продолжение примеров</option><option value="few">Диалог с примерами</option><option value="zero">Без примеров</option></select>
 <button class="primary" id="send">Разметить отзыв →</button></form>
 <div role="status" id="msg"></div>
 <small>Проверка нужна, если метки различаются или уверенность хотя бы одного ответа ниже 70%.</small>
@@ -45,9 +45,9 @@ async function request(path,method='GET',body){
 function card(r){
  const a=document.createElement('article');
  const tag=r.final?(r.reviewed?'Проверено':'Авто')+' · '+names[r.final]:({disagree:'Метки расходятся',uncertain:'Низкая уверенность',error:'Ошибка модели'})[r.reason];
- a.innerHTML='<div class="row"><small>№ '+r.id+' · '+(r.mode==='few'?'С примерами':'Без примеров')+'</small><span class="badge end '+(r.final?'ok':'')+'">'+tag+'</span></div><p></p><div class="muted"></div>';
+ a.innerHTML='<div class="row"><small>№ '+r.id+' · '+(r.mode==='few'?'С примерами':r.mode==='plain'?'Продолжение':'Без примеров')+'</small><span class="badge end '+(r.final?'ok':'')+'">'+tag+'</span></div><p></p><div class="muted"></div>';
  a.querySelector('p').textContent=r.text;
- if(r.label)a.querySelector('.muted').textContent='Модель: '+names[r.label]+'   ·   Проверка: '+names[r.check_label]+'   ·   Уверенность: '+Math.round(r.confidence*100)+'%   ·   '+r.seconds.toFixed(2)+' с';
+ if(r.label)a.querySelector('.muted').textContent='Модель: '+names[r.label]+'   ·   Проверка: '+names[r.check_label]+'   ·   Оценка уверенности: '+Math.round(r.confidence*100)+'%   ·   '+r.seconds.toFixed(2)+' с';
  if(!r.final&&r.label){
  const buttons=document.createElement('div');buttons.className='row choices';buttons.innerHTML='<small>Итоговая метка</small>';
  for(const [label,title] of Object.entries(names)){

@@ -1,0 +1,26 @@
+[
+  {
+    "id": "cff647f57c6c44d0a849ec8d429d3e25",
+    "status": "FINISHED",
+    "params": {
+      "dataset": "holdout",
+      "labels": "words",
+      "mode": "plain",
+      "examples": "3",
+      "model": "Qwen/Qwen3-0.6B",
+      "threshold": "0.7",
+      "n": "45",
+      "device": "cpu"
+    },
+    "metrics": {
+      "accuracy": 0.5777777777777777,
+      "macro_f1": 0.5149393090569561,
+      "review_rate": 0.3111111111111111,
+      "automatic": 31.0,
+      "mean_seconds": 0.9802721986000026,
+      "max_seconds": 1.3261067160000266,
+      "mean_tokens": 239.17777777777778,
+      "auto_accuracy": 0.7096774193548387
+    }
+  }
+]

@@ -12,6 +12,8 @@ services:
       - logs:/data
       - weights:/cache
       - ./eval/results:/app/eval/results
+      - ./eval/plain:/app/eval/plain
+      - ./eval/holdout:/app/eval/holdout
     depends_on:
       - tracking
   tracking:

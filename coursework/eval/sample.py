@@ -7,13 +7,15 @@ from collections import Counter
 from datasets import load_dataset, load_from_disk
 
 
-def sample() -> list[dict]:
+def sample(offset: int = 0) -> list[dict]:
     """По 15 первых коротких отзывов каждого класса без цифр и ссылок."""
     data = load_from_disk(sys.argv[1]) if len(sys.argv)>1 else load_dataset(
         "mteb/GeoreviewClassification", split="test", revision="fb29d6137c54550329411023aee45a8ff29f0c62")
     counts = Counter()
     rows = []
     for i, item in enumerate(data):
+        if i < offset:
+            continue
         text = " ".join(item["text"].split())
         stars = item["label"] + 1
         label = "negative" if stars < 3 else "positive" if stars > 3 else "mixed"
@@ -27,5 +29,6 @@ def sample() -> list[dict]:
 
 
 if __name__ == "__main__":
-    Path(__file__).with_name("reviews.json").write_text(
-        json.dumps(sample(), ensure_ascii=False, indent=2)+"\n", encoding="utf-8")
+    for name, start in [("reviews.json",0),("holdout.json",1000)]:
+        Path(__file__).with_name(name).write_text(
+            json.dumps(sample(start), ensure_ascii=False, indent=2)+"\n", encoding="utf-8")

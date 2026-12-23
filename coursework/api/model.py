@@ -44,10 +44,13 @@ class Classifier:
         prompts = [self.tok.apply_chat_template(chat, tokenize=False,
                    add_generation_prompt=True, enable_thinking=False),
                    CHECK + "Review: " + text + "\nSentiment:"]
+        if mode == "plain":
+            prompts[0] = (TASK + "\n" + "".join(f"Review: {a}\nSentiment: {b}\n"
+                          for a, b in EXAMPLES) + "Review: " + text + "\nSentiment:")
         batch = self.tok(prompts, padding=True, add_special_tokens=False, return_tensors="pt")
         logits = self.model(**batch, logits_to_keep=1, use_cache=False).logits[:, -1]
         # В продолжении слово начинается с пробела, в диалоге — без него.
-        probs = logits.gather(1, torch.tensor(self.ids)).softmax(-1)
+        probs = logits.gather(1, torch.tensor(self.ids if mode != "plain" else [self.ids[1]]*2)).softmax(-1)
         first, second = probs.argmax(-1).tolist()
         confidence = min(probs[0, first].item(), probs[1, second].item())
         label, check = LABELS[first], LABELS[second]

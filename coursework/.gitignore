@@ -3,3 +3,5 @@
 .env
 *.db
 *.db-*
+!eval/plain/*.csv
+!eval/holdout/*.csv

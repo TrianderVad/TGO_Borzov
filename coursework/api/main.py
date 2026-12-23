@@ -19,7 +19,7 @@ class Review(BaseModel):
     """Текст без эталона и параметры эксперимента."""
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     text: str = Field(min_length=3, max_length=1000)
-    mode: Literal["zero", "few"] = "few"
+    mode: Literal["zero", "few", "plain"] = "few"
     scope: Scope = "live"
 
 
